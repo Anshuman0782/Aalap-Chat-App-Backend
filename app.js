@@ -5,7 +5,7 @@ import { errorMiddleware } from "./middlewares/error.js";
 import cookieParser from "cookie-parser";
 import { Server } from "socket.io";
 import { createServer } from "http";
-import { CHAT_JOINED, CHAT_LEAVED, NEW_MESSAGE, NEW_MESSAGE_ALERT, START_TYPING } from "./constants/events.js";
+import { NEW_MESSAGE, NEW_MESSAGE_ALERT, START_TYPING } from "./constants/events.js";
 import { v4 as uuid } from "uuid";
 import { getSockets } from "./lib/helper.js";
 import { Message } from "./models/message.js";
@@ -31,8 +31,10 @@ const port = process.env.PORT || 3000;
 const envMode = (process.env.NODE_ENV || "PRODUCTION").trim();
 const adminSecretKey = process.env.ADMIN_SECRET_KEY || 
 "Hello World";
-const userSocketIDs = new Map();
-const onlineUsers = new Set();
+// userId -> number of connected sockets (tabs/devices). A user is online
+// while they have at least one connection, like WhatsApp.
+const onlineUserCounts = new Map();
+const getOnlineUsers = () => Array.from(onlineUserCounts.keys());
 
 connectDB(mongoURI);
 cloudinary.config({
@@ -75,7 +77,17 @@ io.use((socket, next) => {
 
 io.on("connection", (socket) => {
     const user =  socket.user;
-    userSocketIDs.set(user._id.toString(), socket.id);
+    const userKey = user._id.toString();
+
+    socket.join(userKey);
+
+    const connections = (onlineUserCounts.get(userKey) || 0) + 1;
+    onlineUserCounts.set(userKey, connections);
+    if (connections === 1) io.emit(ONLINE_USERS, getOnlineUsers());
+    else socket.emit(ONLINE_USERS, getOnlineUsers());
+
+    // Client asks for the current list when a page mounts
+    socket.on(ONLINE_USERS, () => socket.emit(ONLINE_USERS, getOnlineUsers()));
 
 
     socket.on(NEW_MESSAGE, async({chatId,members,message})=> {
@@ -125,26 +137,14 @@ io.on("connection", (socket) => {
         socket.to(membersSockets).emit(STOP_TYPING, {chatId});
     });
 
-    socket.on(CHAT_JOINED,({userId,members}) => {
-        onlineUsers.add(userId.toString());
-
-        const membersSocket = getSockets(members);
-        io.to(membersSocket).emit(ONLINE_USERS, Array.from(onlineUsers));
-    });
-
-    socket.on(CHAT_LEAVED,({userId,members}) => {
-        onlineUsers.delete(userId.toString());
-
-         const membersSocket = getSockets(members);
-        io.to(membersSocket).emit(ONLINE_USERS, Array.from(onlineUsers));
-
-    });
-    
-
     socket.on("disconnect", () => {
-        userSocketIDs.delete(user._id.toString());
-        onlineUsers.delete(user._id.toString());
-        socket.broadcast.emit(ONLINE_USERS,Array.from(onlineUsers));
+        const left = (onlineUserCounts.get(userKey) || 1) - 1;
+        if (left > 0) {
+            onlineUserCounts.set(userKey, left);
+            return;
+        }
+        onlineUserCounts.delete(userKey);
+        io.emit(ONLINE_USERS, getOnlineUsers());
     });
 
 });
@@ -156,6 +156,6 @@ server.listen(port, () => {
 });
 
 export {
-    envMode, adminSecretKey, userSocketIDs
+    envMode, adminSecretKey
 }
 

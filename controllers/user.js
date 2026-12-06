@@ -87,15 +87,27 @@ const searchUser = TryCatch(async (req, res) => {
 
   // Finding all users except me and my friends
   const allUsersExceptMeAndFriends = await User.find({
-    _id: { $nin: allUsersFromMyChats },
+    _id: { $nin: [...allUsersFromMyChats, req.user] },
     name: { $regex: name, $options: "i" },
+  });
+
+  // Pending friend requests between me and these users
+  const pending = await Request.find({
+    $or: [{ sender: req.user }, { receiver: req.user }],
+  });
+  const requestStatus = new Map();
+  pending.forEach(({ sender, receiver }) => {
+    if (sender.toString() === req.user.toString())
+      requestStatus.set(receiver.toString(), "sent");
+    else requestStatus.set(sender.toString(), "received");
   });
 
   // Modifying the response
   const users = allUsersExceptMeAndFriends.map(({ _id, name, avatar }) => ({
     _id,
     name,
-    avatar: avatar.url,
+    avatar: avatar?.url,
+    requestStatus: requestStatus.get(_id.toString()) || null,
   }));
 
   return res.status(200).json({
