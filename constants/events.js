@@ -10,6 +10,7 @@ const CHAT_JOINED ="CHAT_JOINED";
 const CHAT_LEAVED ="CHAT_LEAVED";
 
 const ONLINE_USERS = "ONLINE_USERS";
+const MESSAGE_DELETED = "MESSAGE_DELETED";
 
 
 
@@ -26,6 +27,7 @@ export { ALERT,
           CHAT_JOINED,
          CHAT_LEAVED,
          ONLINE_USERS,
+         MESSAGE_DELETED,
          };  
 
 

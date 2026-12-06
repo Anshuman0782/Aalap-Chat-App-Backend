@@ -5,8 +5,14 @@ import { TryCatch } from "./error.js";
 import { AALAP_TOKEN } from "../constants/config.js";
 import { User } from "../models/user.js";
 
+// Browsers often block cross-site cookies (frontend and backend on different
+// domains), so also accept the token from an "Authorization: Bearer" header.
+const getBearerToken = (header = "") =>
+  header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+
 const isAuthenticated = TryCatch((req, res, next) => {
-  const token = req.cookies[AALAP_TOKEN];
+  const token =
+    req.cookies[AALAP_TOKEN] || getBearerToken(req.headers.authorization);
   if (!token)
     return next(new ErrorHandler("Please login to access this route", 401));
 
@@ -37,7 +43,10 @@ const socketAuthenticator = async (err, socket, next) => {
   try {
     if (err) return next(err);
 
-    const authToken = socket.request.cookies[AALAP_TOKEN];
+    const authToken =
+      socket.request.cookies?.[AALAP_TOKEN] ||
+      socket.handshake.auth?.token ||
+      getBearerToken(socket.handshake.headers?.authorization);
 
     if (!authToken)
       return next(new ErrorHandler("Please login to access this route", 401));

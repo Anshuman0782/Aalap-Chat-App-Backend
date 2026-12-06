@@ -2,6 +2,7 @@ import express from "express";
 import {
   addMembers,
   deleteChat,
+  deleteMessages,
   getChatDetails,
   getMessages,
   getMyChats,
@@ -15,6 +16,7 @@ import {
 import {
   addMemberValidator,
   chatIdValidator,
+  deleteMessagesValidator,
   newGroupValidator,
   removeMemberValidator,
   renameValidator,
@@ -54,6 +56,14 @@ app.post(
   sendAttachmentsValidator(),
   validateHandler,
   sendAttachments
+);
+
+// Delete Messages (for me / for everyone)
+app.put(
+  "/message/delete",
+  deleteMessagesValidator(),
+  validateHandler,
+  deleteMessages
 );
 
 // Get Messages

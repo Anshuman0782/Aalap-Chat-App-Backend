@@ -16,11 +16,16 @@ const cookieOptions =
 
 
 const connectDB = (uri) => {
+    if (!uri) {
+        console.error("MONGO_URI is not set. Add it to server/.env (or your host's environment variables).");
+        process.exit(1);
+    }
     mongoose.connect(uri, {dbName: "Aalap"})
     .then((data) => console.log(`Connected to DB: ${data.connection.host}`))
     .catch((err) => {
-        throw err;
-
+        console.error("Could not connect to MongoDB:", err.message);
+        console.error("Check MONGO_URI: the Atlas cluster may be deleted/paused, or your IP is not allowed in Network Access.");
+        process.exit(1);
     });
 };
 
@@ -29,8 +34,8 @@ const sendToken = (res,user,code, message) => {
     return res.status(code).cookie("Aalap-token",token,cookieOptions).json({
             success: true,
             user,
+            token,
             message,
-           
     });
 
 };
@@ -76,10 +81,14 @@ const uploadFilesToCloudinary = async (files = []) => {
 
 };
 
-const deleteFilesFromClodinary = async (public_ids) => {
-
-   
-
+const deleteFilesFromClodinary = async (public_ids = []) => {
+    if (!public_ids.length) return;
+    // Files were uploaded with resource_type "auto", so try each type.
+    await Promise.allSettled(
+        ["image", "video", "raw"].map((resource_type) =>
+            cloudinary.api.delete_resources(public_ids, { resource_type })
+        )
+    );
 };
 
 export { connectDB,

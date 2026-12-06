@@ -28,7 +28,7 @@ dotenv.config({
 
 const mongoURI = process.env.MONGO_URI;
 const port = process.env.PORT || 3000;
-const envMode = process.env.NODE_ENV.trim() || "PRODUCTION";
+const envMode = (process.env.NODE_ENV || "PRODUCTION").trim();
 const adminSecretKey = process.env.ADMIN_SECRET_KEY || 
 "Hello World";
 const userSocketIDs = new Map();
@@ -81,9 +81,23 @@ io.on("connection", (socket) => {
     socket.on(NEW_MESSAGE, async({chatId,members,message})=> {
 
 
+        const messageForDB = {
+            content: message,
+            sender: user._id,
+            chat: chatId,
+        };
+
+        let savedMessage;
+        try {
+            savedMessage = await Message.create(messageForDB);
+        } catch (error) {
+            console.error("Failed to save message:", error.message);
+            return;
+        }
+
         const messageForRealTime = {
             content: message,
-            _id: uuid(),
+            _id: savedMessage._id,
             sender:{
                 _id: user._id,
                 name: user.name,
@@ -92,25 +106,12 @@ io.on("connection", (socket) => {
             createdAt: new Date().toISOString(),
         };
 
-        const messageForDB = {
-            content: message,
-            sender: user._id,
-            chat: chatId,
-        };
-
-
         const membersSocket = getSockets(members);
         io.to(membersSocket).emit(NEW_MESSAGE,{
             chatId,
             message: messageForRealTime,
         });
         io.to(membersSocket).emit(NEW_MESSAGE_ALERT, { chatId });
-
-        try{
-        await Message.create(messageForDB);
-        } catch (error) {
-
-        }
     });
 
     socket.on(START_TYPING,({members,chatId}) => {

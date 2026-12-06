@@ -28,6 +28,18 @@ const schema = new Schema({
         // ref: "Chat",
         required: true,
     },
+    // Users who chose "Delete for me"
+    deletedFor: [
+        {
+            type: Types.ObjectId,
+            ref: "User",
+        },
+    ],
+    // Sender chose "Delete for everyone"
+    deletedForEveryone: {
+        type: Boolean,
+        default: false,
+    },
 },
 {
     timestamps: true,

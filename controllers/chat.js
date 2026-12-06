@@ -2,7 +2,7 @@ import { TryCatch } from "../middlewares/error.js";
 import { ErrorHandler } from "../utils/utility.js";
 import { Chat } from "../models/chat.js";
 import { deleteFilesFromClodinary, emitEvent, uploadFilesToCloudinary } from "../utils/features.js";
-import { ALERT, NEW_MESSAGE, NEW_MESSAGE_ALERT, REFETCH_CHATS } from "../constants/events.js";
+import { ALERT, MESSAGE_DELETED, NEW_MESSAGE, NEW_MESSAGE_ALERT, REFETCH_CHATS } from "../constants/events.js";
 import { getOtherMember } from "../lib/helper.js";
 import { User } from "../models/user.js";
 import { Message } from "../models/message.js";
@@ -243,15 +243,17 @@ const getMyChats = TryCatch( async(req,res,next) => {
             chat: chatId ,
         };
 
+            const message = await Message.create(messageForDB);
+
         const messageForRealTime = { 
             ...messageForDB,
+            _id: message._id,
+            createdAt: message.createdAt,
             sender: {
                 _id: me._id,
                 name: me.name,
             },
             };
-
-            const message = await Message.create(messageForDB);
 
         emitEvent(req, NEW_MESSAGE, chat.members, {
             message: messageForRealTime,
@@ -371,6 +373,66 @@ const deleteChat = TryCatch(async(req, res, next) => {
 
 
 
+// Delete messages: type "me" hides them only for this user,
+// type "everyone" removes them for all members (sender only).
+const deleteMessages = TryCatch(async (req, res, next) => {
+    const { chatId, messageIds, type } = req.body;
+
+    const chat = await Chat.findById(chatId);
+    if (!chat) return next(new ErrorHandler("Chat not found", 404));
+
+    if (!chat.members.some((m) => m.toString() === req.user.toString()))
+        return next(new ErrorHandler("You are not allowed to access this chat", 403));
+
+    const messages = await Message.find({ _id: { $in: messageIds }, chat: chatId });
+    if (messages.length === 0)
+        return next(new ErrorHandler("Messages not found", 404));
+
+    if (type === "everyone") {
+        const notMine = messages.some(
+            (m) => m.sender.toString() !== req.user.toString()
+        );
+        if (notMine)
+            return next(
+                new ErrorHandler("You can only delete your own messages for everyone", 403)
+            );
+
+        const public_ids = [];
+        messages.forEach(({ attachments }) =>
+            attachments.forEach(({ public_id }) => public_ids.push(public_id))
+        );
+
+        const ids = messages.map((m) => m._id);
+        await Promise.all([
+            deleteFilesFromClodinary(public_ids),
+            Message.updateMany(
+                { _id: { $in: ids } },
+                { $set: { deletedForEveryone: true, content: "", attachments: [] } }
+            ),
+        ]);
+
+        emitEvent(req, MESSAGE_DELETED, chat.members, {
+            chatId,
+            messageIds: ids.map(String),
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: ids.length > 1 ? "Messages deleted for everyone" : "Message deleted for everyone",
+        });
+    }
+
+    await Message.updateMany(
+        { _id: { $in: messages.map((m) => m._id) } },
+        { $addToSet: { deletedFor: req.user } }
+    );
+
+    return res.status(200).json({
+        success: true,
+        message: messages.length > 1 ? "Messages deleted" : "Message deleted",
+    });
+});
+
 const getMessages = TryCatch(async (req,res, next) => {
 
     const chatId = req.params.id;
@@ -389,15 +451,23 @@ const getMessages = TryCatch(async (req,res, next) => {
     );
 
 
-    const [messages, totalMessagesCount ] = await Promise.all([
-        Message.find( {chat: chatId})
+    // Hide messages this user deleted "for me"
+    const visibleFilter = { chat: chatId, deletedFor: { $ne: req.user } };
+
+    const [rawMessages, totalMessagesCount ] = await Promise.all([
+        Message.find(visibleFilter)
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(resultPerPage)
         .populate("sender", "name avatar")
-        .lean(),Message.countDocuments({ chat: chatId }),
+        .lean(),Message.countDocuments(visibleFilter),
 
     ]);
+
+    // Strip content of messages deleted for everyone
+    const messages = rawMessages.map(({ deletedFor, ...m }) =>
+        m.deletedForEveryone ? { ...m, content: "", attachments: [] } : m
+    );
     const totalPages = Math.ceil(totalMessagesCount / resultPerPage) || 0;
    
 
@@ -413,6 +483,7 @@ const getMessages = TryCatch(async (req,res, next) => {
  
 
 export { 
+    deleteMessages,
     newGroupChat, 
     getMyChats, 
     getMyGroups, 
