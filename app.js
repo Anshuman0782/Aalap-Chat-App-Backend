@@ -18,6 +18,7 @@ import chatRoute from "./routes/chat.js";
 import adminRoute from "./routes/admin.js";
 import { ONLINE_USERS, STOP_TYPING } from "./constants/events.js";
 import registerTicTacToe from "./sockets/tictactoe.js";
+import registerFourInARow from "./sockets/fourinarow.js";
 
 
 
@@ -53,6 +54,7 @@ const io = new Server(server, {
 
 app.set("io", io);
 registerTicTacToe(io);
+registerFourInARow(io);
 
 
 app.use(express.json());
