@@ -19,6 +19,7 @@ import adminRoute from "./routes/admin.js";
 import { ONLINE_USERS, STOP_TYPING } from "./constants/events.js";
 import registerTicTacToe from "./sockets/tictactoe.js";
 import registerFourInARow from "./sockets/fourinarow.js";
+import registerCallHandlers from "./sockets/calls.js";
 
 
 
@@ -90,6 +91,9 @@ io.on("connection", (socket) => {
 
     // Client asks for the current list when a page mounts
     socket.on(ONLINE_USERS, () => socket.emit(ONLINE_USERS, getOnlineUsers()));
+
+    // Voice / video call signaling
+    registerCallHandlers(io, socket, (id) => onlineUserCounts.has(id));
 
 
     socket.on(NEW_MESSAGE, async({chatId,members,message})=> {
