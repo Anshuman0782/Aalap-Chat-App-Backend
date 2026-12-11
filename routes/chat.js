@@ -3,6 +3,7 @@ import {
   addMembers,
   deleteChat,
   deleteMessages,
+  getChatInfo,
   getChatDetails,
   getMessages,
   getMyChats,
@@ -65,6 +66,9 @@ app.put(
   validateHandler,
   deleteMessages
 );
+
+// Profile / group info panel
+app.get("/:id/info", chatIdValidator(), validateHandler, getChatInfo);
 
 // Get Messages
 app.get("/message/:id", chatIdValidator(), validateHandler, getMessages);

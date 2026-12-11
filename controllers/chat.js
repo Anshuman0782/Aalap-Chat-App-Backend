@@ -6,6 +6,7 @@ import { ALERT, MESSAGE_DELETED, NEW_MESSAGE, NEW_MESSAGE_ALERT, REFETCH_CHATS }
 import { getOtherMember } from "../lib/helper.js";
 import { User } from "../models/user.js";
 import { Message } from "../models/message.js";
+import mongoose from "mongoose";
 
 
 
@@ -40,13 +41,47 @@ const getMyChats = TryCatch( async(req,res,next) => {
         "name avatar"
 
     );
-    const transformedCats = chats.map(({_id,name,members,groupChat}) => {
+
+    // Latest visible message of each chat, for WhatsApp-style previews
+    const lastMessages = await Message.aggregate([
+        {
+            $match: {
+                chat: { $in: chats.map((c) => c._id) },
+                deletedFor: { $ne: new mongoose.Types.ObjectId(req.user) },
+            },
+        },
+        { $sort: { createdAt: -1 } },
+        {
+            $group: {
+                _id: "$chat",
+                content: { $first: "$content" },
+                sender: { $first: "$sender" },
+                createdAt: { $first: "$createdAt" },
+                attachments: { $first: { $size: { $ifNull: ["$attachments", []] } } },
+                deletedForEveryone: { $first: "$deletedForEveryone" },
+            },
+        },
+    ]);
+    const lastByChat = new Map(lastMessages.map((m) => [m._id.toString(), m]));
+
+    const transformedCats = chats.map(({_id,name,members,groupChat,updatedAt}) => {
 
         const otherMember = getOtherMember(members, req.user);
+        const last = lastByChat.get(_id.toString());
 
         return{
             _id,
             groupChat,
+            lastMessage: last
+                ? {
+                    content: last.deletedForEveryone ? "" : (last.content || "").slice(0, 120),
+                    hasAttachment: !last.deletedForEveryone && last.attachments > 0,
+                    deleted: !!last.deletedForEveryone,
+                    sender: last.sender,
+                    createdAt: last.createdAt,
+                }
+                : null,
+            lastActivity: last?.createdAt || updatedAt,
             avatar: groupChat ? members.slice(0,3).map(({avatar}) => avatar.url)
             : [otherMember.avatar.url],
             name: groupChat ? name : otherMember.name ,
@@ -60,6 +95,9 @@ const getMyChats = TryCatch( async(req,res,next) => {
 
         };
     });
+    // Most recent conversations first
+    transformedCats.sort((a, b) => new Date(b.lastActivity) - new Date(a.lastActivity));
+
     return res.status(200).json({
         success: true,
         chats: transformedCats,
@@ -269,6 +307,60 @@ const getMyChats = TryCatch( async(req,res,next) => {
     });
 });
 
+
+// Details for the profile / group info panel
+const getChatInfo = TryCatch(async (req, res, next) => {
+    const chat = await Chat.findById(req.params.id)
+        .populate("members", "name username bio avatar createdAt")
+        .lean();
+    if (!chat) return next(new ErrorHandler("Chat not found", 404));
+
+    const me = req.user.toString();
+    if (!chat.members.some((m) => m._id.toString() === me))
+        return next(new ErrorHandler("You are not allowed to access this chat", 403));
+
+    const toUser = (u) => ({
+        _id: u._id,
+        name: u.name,
+        username: u.username,
+        bio: u.bio,
+        avatar: u.avatar?.url,
+        createdAt: u.createdAt,
+    });
+
+    // Recent shared photos/videos/files (not deleted for me or everyone)
+    const mediaMessages = await Message.find({
+        chat: chat._id,
+        deletedForEveryone: { $ne: true },
+        deletedFor: { $ne: req.user },
+        "attachments.0": { $exists: true },
+    })
+        .sort({ createdAt: -1 })
+        .limit(12)
+        .select("attachments createdAt")
+        .lean();
+    const media = mediaMessages
+        .flatMap((m) => m.attachments.map((a) => ({ url: a.url, createdAt: m.createdAt })))
+        .slice(0, 12);
+
+    const info = {
+        _id: chat._id,
+        groupChat: chat.groupChat,
+        createdAt: chat.createdAt,
+        media,
+    };
+
+    if (chat.groupChat) {
+        info.name = chat.name;
+        info.creator = chat.creator;
+        info.members = chat.members.map(toUser);
+    } else {
+        const other = chat.members.find((m) => m._id.toString() !== me);
+        info.user = other ? toUser(other) : null;
+    }
+
+    return res.status(200).json({ success: true, info });
+});
 
 const getChatDetails = TryCatch (async (req, res, next) => {
 
@@ -484,6 +576,7 @@ const getMessages = TryCatch(async (req,res, next) => {
 
 export { 
     deleteMessages,
+    getChatInfo,
     newGroupChat, 
     getMyChats, 
     getMyGroups, 
